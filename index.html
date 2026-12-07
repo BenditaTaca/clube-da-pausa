@@ -457,6 +457,82 @@
   }
   .card .status.finishing{ color:var(--alert); }
   .card .status.completed{ color:var(--gold); }
+  .card .purchase{
+    font-size:13px;
+    font-weight:600;
+    color:var(--wine);
+    margin:0 0 2px;
+  }
+  .att-dates{
+    margin-top:10px;
+    padding-top:10px;
+    border-top:1px dashed var(--line);
+  }
+  .att-dates-label{
+    font-size:11px;
+    text-transform:uppercase;
+    letter-spacing:.05em;
+    color:var(--text-muted);
+    margin-bottom:6px;
+  }
+  .att-chips{ display:flex; flex-wrap:wrap; gap:5px; }
+  .att-chip{
+    background:var(--wine-soft);
+    color:var(--wine-deep);
+    border-radius:12px;
+    padding:2px 9px;
+    font-size:12px;
+    font-weight:600;
+  }
+  .att-chip.warn{
+    background:var(--alert-soft);
+    color:var(--alert);
+  }
+  .att-chip button{
+    background:none;
+    border:none;
+    color:inherit;
+    cursor:pointer;
+    font-size:14px;
+    line-height:1;
+    padding:0 0 0 3px;
+  }
+  .att-none{ font-size:12px; color:var(--text-muted); font-style:italic; }
+  .att-warn{ font-size:11.5px; color:var(--alert); margin-top:6px; }
+  .att-warn-inline{ color:var(--alert); font-size:12px; }
+  .purchases-wrap{
+    margin-top:30px;
+    background:var(--surface);
+    border:1px solid var(--line);
+    border-radius:var(--radius);
+    padding:16px 18px;
+    overflow-x:auto;
+  }
+  .purchases-wrap h3{
+    margin:0 0 10px;
+    font-size:18px;
+    color:var(--wine-deep);
+  }
+  table.purchases{
+    width:100%;
+    border-collapse:collapse;
+    font-size:13.5px;
+  }
+  table.purchases th{
+    text-align:left;
+    font-size:11px;
+    text-transform:uppercase;
+    letter-spacing:.05em;
+    color:var(--text-muted);
+    padding:6px 8px;
+    border-bottom:1px solid var(--line);
+  }
+  table.purchases td{
+    padding:8px;
+    border-bottom:1px solid var(--line);
+  }
+  table.purchases tr:last-child td{ border-bottom:none; }
+  table.purchases td.nm{ font-weight:600; }
   .finished-title{
     margin:26px 0 12px;
     font-size:17px;
@@ -633,6 +709,16 @@
     <div id="emptyState"></div>
     <h3 id="finishedTitle" class="finished-title" style="display:none;"></h3>
     <div id="historyGrid" class="grid"></div>
+
+    <div class="purchases-wrap" id="purchasesWrap" style="display:none;">
+      <h3>Histórico de compras</h3>
+      <table class="purchases">
+        <thead>
+          <tr><th>Sócia</th><th>Data da compra</th><th>Pacote</th><th>Encontros usados</th><th>Datas dos encontros</th><th>Aniversário</th></tr>
+        </thead>
+        <tbody id="purchasesBody"></tbody>
+      </table>
+    </div>
   </section>
 
   <p class="save-note">Os dados ficam salvos numa planilha do Google. Clique em "Atualizar dados" para ver o que as outras sócias registraram.</p>
@@ -679,6 +765,21 @@
     <div class="modal-actions">
       <button class="btn secondary" onclick="closeOverlay('overlayMember')">Cancelar</button>
       <button class="btn" onclick="submitNewMember()">Salvar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: editar data da compra -->
+<div class="overlay" id="overlayPurchase">
+  <div class="modal">
+    <h3 id="purchaseModalTitle">Data da compra</h3>
+    <div class="field">
+      <label>Data em que o pacote foi comprado</label>
+      <input type="date" id="editPurchaseInput">
+    </div>
+    <div class="modal-actions">
+      <button class="btn secondary" onclick="closeOverlay('overlayPurchase')">Cancelar</button>
+      <button class="btn" onclick="submitPurchase()">Salvar</button>
     </div>
   </div>
 </div>
@@ -741,6 +842,10 @@ function normalizeState(){
     ev.avulsas = ev.avulsas || [];
     ev.finance = ev.finance || { revenue: 0, costs: {} };
     ev.notes = ev.notes || { book: '', observations: '' };
+  });
+  // remove presenças duplicadas (mesmo encontro contado duas vezes)
+  state.members.forEach(m => {
+    m.attendance = Array.from(new Set(m.attendance || []));
   });
   if(!state.founders || state.founders.length === 0){
     state.founders = [
@@ -981,9 +1086,35 @@ function renderAttPanel(){
   </div>`;
 }
 
+// Separa as presenças de uma sócia em: encontros reais (com data) e registros órfãos
+// (presenças que apontam para um encontro que não existe mais / não foi encontrado)
+function attendanceInfo(m){
+  const evs = sortedEvents();
+  const valid = evs.filter(e => m.attendance.includes(e.id));
+  const validIds = new Set(valid.map(e => e.id));
+  const orphans = m.attendance.filter(id => !validIds.has(id));
+  return { valid, orphans };
+}
+
+async function removeOrphan(memberId, attId){
+  const m = state.members.find(x => x.id === memberId);
+  if(!m) return;
+  m.attendance = m.attendance.filter(a => a !== attId);
+  await saveState();
+  renderAll();
+}
+
 function memberCard(m){
   const rem = remaining(m);
   const evs = sortedEvents();
+  const info = attendanceInfo(m);
+  const chips = info.valid.map(e => `<span class="att-chip">${fmtDate(e.date)}</span>`).join('')
+    + info.orphans.map(id => `<span class="att-chip warn" title="Presença sem encontro correspondente. Clique no x para remover.">sem data <button onclick="removeOrphan('${m.id}','${id}')" aria-label="remover registro sem data">×</button></span>`).join('');
+  const attBlock = `<div class="att-dates">
+      <div class="att-dates-label">Encontros que participou (${info.valid.length})</div>
+      ${chips ? `<div class="att-chips">${chips}</div>` : '<div class="att-none">nenhum ainda</div>'}
+      ${info.orphans.length ? `<div class="att-warn">Atenção: ${info.orphans.length} presença${info.orphans.length===1?'':'s'} contada${info.orphans.length===1?'':'s'} sem data de encontro.</div>` : ''}
+    </div>`;
   let cls = 'card';
   let statusText = `${rem} encontro${rem===1?'':'s'} restante${rem===1?'':'s'}`;
   let statusCls = '';
@@ -999,12 +1130,15 @@ function memberCard(m){
 
   return `<div class="${cls}">
     <div class="name">${m.name}</div>
-    <div class="meta">pacote de ${m.packageSize} · comprado em ${fmtDateFull(m.purchaseDate)}</div>
+    <div class="purchase">Comprou em ${m.purchaseDate ? fmtDateFull(m.purchaseDate) : 'data não informada'}</div>
+    <div class="meta">pacote de ${m.packageSize} encontros</div>
     ${m.birthday ? `<div class="bday">Aniversário: ${fmtDate(m.birthday)}</div>` : ''}
     <div class="glasses">${glasses}</div>
     <div class="status ${statusCls}">${statusText}</div>
+    ${attBlock}
     <div class="card-actions">
       <button class="icon-btn" onclick="deleteMember('${m.id}')">remover</button>
+      <button class="icon-btn" onclick="openPurchaseModal('${m.id}')">editar data da compra</button>
       <button class="icon-btn" onclick="openBirthdayModal('${m.id}')">${m.birthday ? 'editar aniversário' : '+ aniversário'}</button>
       ${rem<=0 ? `<button class="icon-btn" onclick="openRenewModal('${m.id}')">renovar</button>` : ''}
     </div>
@@ -1044,6 +1178,7 @@ function renderAll(){
   renderEventsStrip();
   renderAttPanel();
   renderMembers();
+  renderPurchases();
 }
 
 function selectEvent(id){
@@ -1198,6 +1333,44 @@ function openRenewModal(memberId){
   document.getElementById('newMemberDate').value = '';
   document.getElementById('newMemberBirthday').value = m.birthday || '';
   openOverlay('overlayMember');
+}
+
+let purchaseId = null;
+function openPurchaseModal(memberId){
+  purchaseId = memberId;
+  const m = state.members.find(x => x.id === memberId);
+  if(!m) return;
+  document.getElementById('purchaseModalTitle').textContent = `Data da compra — ${m.name}`;
+  document.getElementById('editPurchaseInput').value = m.purchaseDate || '';
+  openOverlay('overlayPurchase');
+}
+
+async function submitPurchase(){
+  const m = state.members.find(x => x.id === purchaseId);
+  if(!m) return;
+  const val = document.getElementById('editPurchaseInput').value;
+  if(!val){ document.getElementById('editPurchaseInput').focus(); return; }
+  m.purchaseDate = val;
+  closeOverlay('overlayPurchase');
+  await saveState();
+  renderAll();
+}
+
+function renderPurchases(){
+  const wrap = document.getElementById('purchasesWrap');
+  const body = document.getElementById('purchasesBody');
+  if(!wrap || !body) return;
+  if(state.members.length === 0){ wrap.style.display = 'none'; return; }
+  wrap.style.display = 'block';
+  const rows = [...state.members].sort((a,b)=> (a.purchaseDate||'9999').localeCompare(b.purchaseDate||'9999') || a.name.localeCompare(b.name));
+  body.innerHTML = rows.map(m => `<tr>
+    <td class="nm">${m.name}</td>
+    <td>${m.purchaseDate ? fmtDateFull(m.purchaseDate) : '—'}</td>
+    <td>${m.packageSize} encontros</td>
+    <td>${m.attendance.length} de ${m.packageSize}</td>
+    <td>${(() => { const i = attendanceInfo(m); const d = i.valid.map(e => fmtDate(e.date)).join(', '); return (d || '—') + (i.orphans.length ? ` <span class="att-warn-inline">+${i.orphans.length} sem data</span>` : ''); })()}</td>
+    <td>${m.birthday ? fmtDate(m.birthday) : '—'}</td>
+  </tr>`).join('');
 }
 
 let birthdayId = null;
