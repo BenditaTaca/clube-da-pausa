@@ -847,6 +847,11 @@ function normalizeState(){
   state.members.forEach(m => {
     m.attendance = Array.from(new Set(m.attendance || []));
   });
+  // Flávia participa até novembro/2026; a partir de dezembro sai da divisão.
+  // (só aplica se o campo ainda não foi definido; pode ser alterado em "editar nomes")
+  state.founders.forEach(f => {
+    if(f.endMonth === undefined && /fl[aá]via/i.test(f.name || '')) f.endMonth = '2026-11';
+  });
   if(!state.founders || state.founders.length === 0){
     state.founders = [
       { id:'f1', name:'Fundadora 1' },
@@ -1033,7 +1038,7 @@ function renderAttPanel(){
 
   const finance = ev.finance || { revenue:0, costs:{} };
 
-  const costItems = state.founders.map(f => `
+  const costItems = foundersForEvent(ev).map(f => `
     <div class="cost-item">
       <label>${f.name}</label>
       <input type="number" placeholder="0,00" value="${finance.costs[f.id] || ''}" oninput="updateCost('${ev.id}','${f.id}', this.value)">
@@ -1231,11 +1236,12 @@ function financeSummaryHtml(eventId){
   const ev = state.events.find(e => e.id === eventId);
   if(!ev) return '';
   const finance = ev.finance || { revenue:0, costs:{} };
-  const totalCosts = state.founders.reduce((sum,f) => sum + (parseFloat(finance.costs[f.id]) || 0), 0);
+  const active = foundersForEvent(ev);
+  const totalCosts = active.reduce((sum,f) => sum + (parseFloat(finance.costs[f.id]) || 0), 0);
   const revenue = parseFloat(finance.revenue) || 0;
   const lucro = revenue - totalCosts;
-  const sharePerFounder = lucro / (state.founders.length || 1);
-  const repasseLines = state.founders.map(f => {
+  const sharePerFounder = lucro / (active.length || 1);
+  const repasseLines = active.map(f => {
     const custo = parseFloat(finance.costs[f.id]) || 0;
     const repasse = custo + sharePerFounder;
     return `<div class="line">${f.name}<span>R$ ${repasse.toFixed(2)}</span></div>`;
@@ -1275,12 +1281,21 @@ async function updateCost(eventId, founderId, value){
   if(summary) summary.innerHTML = financeSummaryHtml(eventId);
 }
 
+// Fundadoras que participam de um encontro: quem tem "último mês" definido
+// só entra nos encontros até o fim desse mês.
+function foundersForEvent(ev){
+  const month = (ev && ev.date) ? ev.date.slice(0,7) : '';
+  return state.founders.filter(f => !f.endMonth || !month || month <= f.endMonth);
+}
+
 function openFoundersModal(){
   const wrap = document.getElementById('founderFields');
   wrap.innerHTML = state.founders.map(f => `
     <div class="field">
       <label>Nome</label>
       <input type="text" id="founderName-${f.id}" value="${f.name}">
+      <label style="margin-top:8px;">Participa até o mês (deixe vazio se continua)</label>
+      <input type="month" id="founderEnd-${f.id}" value="${f.endMonth || ''}">
     </div>`).join('');
   openOverlay('overlayFounders');
 }
@@ -1289,6 +1304,8 @@ async function submitFounders(){
   state.founders.forEach(f => {
     const input = document.getElementById(`founderName-${f.id}`);
     if(input && input.value.trim()) f.name = input.value.trim();
+    const end = document.getElementById(`founderEnd-${f.id}`);
+    if(end) f.endMonth = end.value || '';
   });
   closeOverlay('overlayFounders');
   await saveState();
